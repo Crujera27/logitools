@@ -27,36 +27,49 @@
 
 */
 
-const { ChatInputCommandInteraction, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { ChatInputCommandInteraction, SlashCommandBuilder, EmbedBuilder, AttachmentBuilder, MessageFlags } = require('discord.js');
+const path = require('path');
 const ExtendedClient = require('../../../class/ExtendedClient.js');
 
 const COLOR = 0xF5C518;
+const TITLE = '🐝 Desbloquear canales de Bee Swarm Simulator';
+
+// Cooldown por canal, no implementado en ExtendedClient
+const CHANNEL_COOLDOWN = 60 * 1000;
+const channelCooldowns = new Map();
+
+const IMAGES_DIR = path.join(__dirname, '../../../assets/bss');
 
 const steps = [
     {
         description: '**1.** Pulsa en **Canales y roles** en el menú izquierdo del servidor.',
-        image: 'https://i.ibb.co/fGXpJmKt/1.png'
+        image: '1.png'
     },
     {
         description: '**2.** En **Personalizar**, busca la pregunta *«¡Bienvenido! Elige que buscas de este servidor.»* y selecciona **Bee Swarm Simulator** (*Desbloquear canales de BSS*).',
-        image: 'https://i.ibb.co/1Gp4sN9N/2.png'
+        image: '2.png'
     },
     {
         description: '**3.** Verifica que queda marcada con el check azul y que se muestra el aviso de canales/rol asignados, además del rol **Bee Swarm Simulator** en tu perfil.',
-        image: 'https://i.ibb.co/SX2RSt2q/3.png'
+        image: '3.png'
     },
     {
         description: '**4.** Ve a la barra lateral izquierda, abre la categoría **Bee Swarm Simulator** y entra en **#general** (o en el canal que necesites, como `#roles`, `#anuncios`, `#trade`, `#memes`, `#puffshrooms`, `#server-subs`, `#macro-servers` o `#comandos`).',
-        image: 'https://i.ibb.co/7NyZYbBN/4.png'
+        image: '4.png'
     }
 ];
 
 module.exports = {
     structure: new SlashCommandBuilder()
         .setName('bss')
-        .setDescription('Cómo desbloquear los canales de Bee Swarm Simulator (BSS)'),
+        .setDescription('Cómo desbloquear los canales de Bee Swarm Simulator (BSS)')
+        .addUserOption(option => option
+            .setName('target')
+            .setDescription('Usuario al que va dirigida la guía (opcional)')
+            .setRequired(false)
+        ),
     options: {
-        cooldown: 5000
+        cooldown: 30000 // cooldown estándar: por usuario que ejecuta el comando
     },
     /**
      * @param {ExtendedClient} client
@@ -64,22 +77,62 @@ module.exports = {
      */
     run: async (client, interaction) => {
 
+        const now = Date.now();
+        const last = channelCooldowns.get(interaction.channelId) ?? 0;
+        const remaining = last + CHANNEL_COOLDOWN - now;
+
+        if (remaining > 0) {
+            return interaction.reply({
+                content: `Este comando se usó hace poco en este canal. Mira los mensajes anteriores o inténtalo de nuevo en **${Math.ceil(remaining / 1000)}s**.`,
+                flags: MessageFlags.Ephemeral
+            });
+        }
+
+        // Si el último mensaje del canal ya es esta misma guía, no se repite.
+        try {
+            const [lastMessage] = (await interaction.channel.messages.fetch({ limit: 1 })).values();
+
+            if (
+                lastMessage &&
+                lastMessage.author.id === client.user.id &&
+                lastMessage.embeds[0]?.title === TITLE
+            ) {
+                return interaction.reply({
+                    content: `📌 La guía ya está justo arriba, no hace falta repetirla: ${lastMessage.url}`,
+                    flags: MessageFlags.Ephemeral
+                });
+            }
+        } catch (error) {
+            // Sin permisos para leer el historial o canal no disponible: se continúa sin la comprobación.
+        }
+
+        channelCooldowns.set(interaction.channelId, now);
+
+        const files = steps.map(step =>
+            new AttachmentBuilder(path.join(IMAGES_DIR, step.image), { name: step.image })
+        );
+
         const embeds = steps.map((step, i) => {
             const embed = new EmbedBuilder()
                 .setColor(COLOR)
                 .setDescription(step.description)
-                .setImage(step.image);
+                .setImage(`attachment://${step.image}`);
 
             if (i === 0) {
-                embed.setTitle('🐝 Desbloquear canales de Bee Swarm Simulator');
+                embed.setTitle(TITLE);
             }
 
             return embed;
         });
 
+        const target = interaction.options.getUser('target');
+        const intro = 'Para desbloquear los canales de **Bee Swarm Simulator (BSS)** en **Logikk\'s Discord**:';
+
         await interaction.reply({
-            content: 'Para desbloquear los canales de **Bee Swarm Simulator (BSS)** en **Logikk\'s Discord**:',
-            embeds
+            content: target ? `${target}, ${intro.charAt(0).toLowerCase()}${intro.slice(1)}` : intro,
+            allowedMentions: { users: target ? [target.id] : [] },
+            embeds,
+            files
         });
 
     }
